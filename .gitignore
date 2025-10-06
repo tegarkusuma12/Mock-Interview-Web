@@ -1,0 +1,32 @@
+# Virtual environment
+venv/
+.env
+
+# Python cache & compiled files
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+
+# Logs
+*.log
+
+# Database / data sementara
+*.sqlite3
+
+# Jupyter Notebook checkpoints (kalau ada)
+.ipynb_checkpoints/
+
+# VS Code settings
+.vscode/
+*.code-workspace
+
+# OS-specific files
+.DS_Store
+Thumbs.db

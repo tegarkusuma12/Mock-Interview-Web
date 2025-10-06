@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Mock Interview Demo</title>
+</head>
+<body>
+    <h2>Pertanyaan:</h2>
+    <p>Ceritakan pengalamanmu bekerja dalam tim.</p>
+
+    <form method="post">
+        <textarea name="answer" rows="5" cols="60"></textarea><br><br>
+        <button type="submit">Submit</button>
+    </form>
+
+    {% if result %}
+        <h3>Hasil Evaluasi:</h3>
+        <ul>
+            {% for aspect, score in result.scores.items() %}
+                <li>{{aspect}}: {{score}}</li>
+            {% endfor %}
+        </ul>
+        <p><b>Label:</b> {{result.label}}</p>
+        <p><b>Feedback:</b> {{result.feedback}}</p>
+    {% endif %}
+</body>
+</html>
