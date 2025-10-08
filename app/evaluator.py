@@ -1,8 +1,16 @@
+# app/evaluator.py
 import random
 import json
 import re
 from app.api_client import call_api
 from app.guardrails import validate_answer
+
+def extract_json_block(text: str):
+    """Ambil blok JSON pertama dari teks dengan regex (non-greedy)"""
+    match = re.search(r"\{.*?\}", text, re.DOTALL)
+    if match:
+        return match.group(0)
+    return None
 
 def evaluate_answer(answer: str):
     """Fallback dummy evaluator dengan skor random + placeholder STAR"""
@@ -27,13 +35,6 @@ def evaluate_answer(answer: str):
         "overall_feedback": "[Dummy evaluator] " + feedback
     }
 
-def extract_json_block(text: str):
-    """Ambil blok JSON pertama dari teks dengan regex"""
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match:
-        return match.group(0)
-    return None
-
 def evaluate(role, level, answer):
     valid, msg = validate_answer(answer)
     if not valid:
@@ -49,44 +50,58 @@ def evaluate(role, level, answer):
         }}
 
     prompt = f"""
-    Kamu adalah interviewer untuk role {role}, level {level}.
-    Evaluasi jawaban berikut: "{answer}"
+        Kamu adalah interviewer untuk role {role}, level {level}.
+        Evaluasi jawaban berikut: "{answer}"
 
-    Gunakan framework STAR (Situation, Task, Action, Result).
-    Berikan skor 1–10 untuk aspek:
-    - Relevance
-    - Clarity
-    - Structure
-    - Confidence
-    - Conciseness
+        Gunakan framework STAR (Situation, Task, Action, Result).
+        Berikan skor 1–10 untuk aspek:
+        - Relevance
+        - Clarity
+        - Structure
+        - Confidence
+        - Conciseness
 
-    Balas HANYA dalam format JSON valid, tanpa teks tambahan.
-    {{
-      "STAR": {{
-        "Situation": "...",
-        "Task": "...",
-        "Action": "...",
-        "Result": "..."
-      }},
-      "scores": {{
-        "Relevance": <1-10>,
-        "Clarity": <1-10>,
-        "Structure": <1-10>,
-        "Confidence": <1-10>,
-        "Conciseness": <1-10>
-      }},
-      "overall_feedback": "<ringkasan singkat>"
-    }}
-    """
+        Penting: Balas HANYA dengan JSON valid, tanpa teks tambahan.
+        Contoh format:
+        {{
+        "STAR": {{
+            "Situation": "...",
+            "Task": "...",
+            "Action": "...",
+            "Result": "..."
+        }},
+        "scores": {{
+            "Relevance": 7,
+            "Clarity": 6,
+            "Structure": 5,
+            "Confidence": 7,
+            "Conciseness": 8
+        }},
+        "overall_feedback": "Ringkasan singkat"
+        }}
+        """
 
     try:
         feedback_raw = call_api(prompt)
         print("DEBUG raw:", feedback_raw)
 
-        # coba ekstrak blok JSON dengan regex
-        json_block = extract_json_block(feedback_raw)
+        cleaned = feedback_raw.strip()
+        cleaned = re.sub(r"^```[a-zA-Z]*\s*", "", cleaned, flags=re.MULTILINE)
+        cleaned = re.sub(r"```$", "", cleaned, flags=re.MULTILINE).strip()
+
+        json_block = extract_json_block(cleaned)
         if json_block:
-            feedback = json.loads(json_block)
+            json_block = json_block.replace("\r", "").replace("\n", " ")
+            json_block = re.sub(r"\s+", " ", json_block).strip()
+            json_block = json_block.replace("“", "\"").replace("”", "\"").replace("’", "'")
+            json_block = json_block.lstrip("\ufeff")
+            print("DEBUG json_block:", json_block)
+
+            try:
+                feedback = json.loads(json_block)
+            except json.JSONDecodeError as e:
+                print("DEBUG JSON decode error:", e)
+                feedback = evaluate_answer(answer)
         else:
             print("DEBUG tidak menemukan blok JSON, fallback ke dummy")
             feedback = evaluate_answer(answer)
@@ -96,7 +111,6 @@ def evaluate(role, level, answer):
         feedback = evaluate_answer(answer)
         feedback["overall_feedback"] = "[Dummy evaluator - API error] " + feedback.get("overall_feedback", "")
 
-    # Sanitasi minimal
     feedback.setdefault("STAR", {
         "Situation": "[Fallback] Tidak tersedia.",
         "Task": "[Fallback] Tidak tersedia.",
@@ -106,4 +120,67 @@ def evaluate(role, level, answer):
     feedback.setdefault("scores", {})
     feedback.setdefault("overall_feedback", "Tidak ada feedback.")
 
+    print("DEBUG final feedback:", feedback)
     return {"Feedback": feedback}
+
+def evaluate_session(role: str, level: str, answers: list):
+    all_scores = []
+    all_feedbacks = []
+    all_stars = []  # <-- tambahkan ini
+    sources = []
+
+    for ans in answers:
+        result = evaluate(role, level, ans)
+        fb = result["Feedback"]
+        all_scores.append(fb.get("scores", {}))
+        all_feedbacks.append(fb.get("overall_feedback", ""))
+        all_stars.append(fb.get("STAR", {}))  # <-- simpan STAR
+
+        if "[Dummy evaluator" in fb.get("overall_feedback", ""):
+            sources.append("Dummy")
+        else:
+            sources.append("LLM")
+
+    aspects = ["Relevance", "Clarity", "Structure", "Confidence", "Conciseness"]
+    avg_scores = {}
+    for a in aspects:
+        vals = [s.get(a, 0) for s in all_scores if a in s]
+        avg_scores[a] = sum(vals) // len(vals) if vals else 0
+
+    avg = sum(avg_scores.values()) / len(aspects)
+    if avg >= 8.5:
+        label = "A"
+    elif avg >= 7:
+        label = "B"
+    else:
+        label = "C"
+
+    weakest = min(avg_scores, key=avg_scores.get)
+    strongest = max(avg_scores, key=avg_scores.get)
+
+    if all(src == "Dummy" for src in sources):
+        source_flag = "Dummy"
+        extra_note = "\n⚠️ Semua evaluasi menggunakan dummy (fallback)."
+    else:
+        source_flag = "LLM"
+        extra_note = ""
+
+    feedback = (
+        f"Skor rata-rata wawancara: {label}. "
+        f"Aspek terkuat: {strongest}. "
+        f"Aspek yang perlu diperbaiki: {weakest}. "
+        f"Jawabanmu dievaluasi dari {len(answers)} pertanyaan."
+        f"{extra_note}"
+    )
+
+    return {
+        "SessionFeedback": {
+            "avg_scores": avg_scores,
+            "label": label,
+            "overall_feedback": feedback,
+            "sources": sources,
+            "source_flag": source_flag,
+            "individual_feedbacks": all_feedbacks,
+            "stars": all_stars  # <-- ikutkan STAR
+        }
+    }

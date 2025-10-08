@@ -1,55 +1,97 @@
+# gradio_app.py
 import gradio as gr
-from app.question_bank import get_question
-from app.evaluator import evaluate
+from app.chat_interview import InterviewSession
+from app.evaluator import evaluate_session
 
-def run_evaluate(role, level, answer):
-    try:
-        eval_result = evaluate(role, level, answer)
-        print("DEBUG eval_result:", eval_result)
-    except Exception as e:
-        print("ERROR evaluate():", repr(e))
-        return ("[Error]", "[Error]", "[Error]", "[Error]", {}, "Terjadi kesalahan saat evaluasi.")
+# state global
+session = None
 
-    fb = eval_result.get("Feedback", {}) if isinstance(eval_result, dict) else {}
-    star = fb.get("STAR", {}) if isinstance(fb, dict) else {}
-    scores = fb.get("scores", {}) if isinstance(fb, dict) else {}
-    overall = fb.get("overall_feedback", "Tidak ada feedback.")
+def start_interview(role, level, num_questions):
+    global session
+    session = InterviewSession(role, level, num_questions)
+    q, source = session.next_question()
+    msg = f"Pertanyaan 1 ({role}-{level}): {q}"
+    if source == "Fallback":
+        msg += "\n⚠️ (Pertanyaan ini berasal dari fallback, bukan hasil LLM)"
+    # mulai dengan riwayat kosong, lalu tambahkan pertanyaan pertama
+    return [(None, msg)]
 
-    return (
-        str(star.get("Situation", "")),
-        str(star.get("Task", "")),
-        str(star.get("Action", "")),
-        str(star.get("Result", "")),
-        scores if isinstance(scores, dict) else {},
-        str(overall)
-    )
+def chat_flow(user_answer, history):
+    global session
+    session.record_answer(user_answer)
+
+    if not session.is_finished():
+        q, source = session.next_question()
+        msg = f"Pertanyaan {session.current_index} ({session.role}-{session.level}): {q}"
+        if source == "Fallback":
+            msg += "\n⚠️ (Pertanyaan ini berasal dari fallback, bukan hasil LLM)"
+        history.append((user_answer, msg))
+        # return 7 output: chatbot, table, feedback, situation, task, action, result
+        return history, None, None, "", "", "", ""
+    else:
+        result = evaluate_session(session.role, session.level, session.get_all_answers())
+        fb = result["SessionFeedback"]
+
+        # Ambil STAR dari jawaban terakhir
+        stars = fb.get("stars", [])
+        last_star = stars[-1] if stars else {}
+        situation = last_star.get("Situation", "")
+        task = last_star.get("Task", "")
+        action = last_star.get("Action", "")
+        result_text = last_star.get("Result", "")
+
+        # Skor rata-rata sesi
+        table_data = [[k, v] for k, v in fb["avg_scores"].items()]
+        feedback_text = fb["overall_feedback"]
+
+        history.append((user_answer, f"=== HASIL WAWANCARA ===\nLabel: {fb['label']}"))
+
+        return history, table_data, feedback_text, situation, task, action, result_text
 
 with gr.Blocks() as demo:
-    gr.Markdown("## Mock Interview Evaluator (Prototype)")
+    gr.Markdown("# Mock Interview (Prototype)")
 
-    role = gr.Dropdown(choices=["Data Analyst", "Machine Learning Engineer"], label="Pilih Role")
-    level = gr.Dropdown(choices=["Beginner", "Intermediate"], label="Pilih Level")
-    question = gr.Textbox(label="Pertanyaan", interactive=False)
-    answer = gr.Textbox(label="Jawaban", lines=5, placeholder="Tulis jawabanmu di sini...")
+    role = gr.Dropdown(
+        choices=["Data Scientist", "Data Analyst", "Data Engineer", "AI Engineer"],
+        label="Pilih Role"
+    )
+    level = gr.Dropdown(
+        choices=["Beginner", "Intermediate", "Advanced"],
+        label="Pilih Level"
+    )
+    num_q = gr.Slider(1, 5, value=3, step=1, label="Jumlah Pertanyaan")
 
-    btn_q = gr.Button("Dapatkan Pertanyaan")
-    btn_eval = gr.Button("Submit Jawaban")
+    start_btn = gr.Button("Mulai Wawancara")
+    chatbot = gr.Chatbot(label="Interview Chat")
+    answer_box = gr.Textbox(label="Jawabanmu", placeholder="Tulis jawaban di sini...")
+    submit_btn = gr.Button("Submit Jawaban")
 
+    # Tambahan untuk evaluasi structured
     with gr.Row():
         with gr.Column():
             gr.Markdown("### STAR Analysis")
-            situation = gr.Textbox(label="Situation")
-            task = gr.Textbox(label="Task")
-            action = gr.Textbox(label="Action")
-            result = gr.Textbox(label="Result")
+            star_situation = gr.Textbox(label="Situation")
+            star_task = gr.Textbox(label="Task")
+            star_action = gr.Textbox(label="Action")
+            star_result = gr.Textbox(label="Result")
         with gr.Column():
             gr.Markdown("### Scores & Feedback")
-            scores = gr.JSON(label="Scores")
-            feedback = gr.Textbox(label="Overall Feedback")
+            eval_table = gr.Dataframe(headers=["Aspek", "Skor"], label="Detail Skor")
+            eval_feedback = gr.Textbox(label="Feedback Ringkas")
 
-    btn_q.click(get_question, [role, level], question)
-    btn_eval.click(run_evaluate, [role, level, answer],
-                   [situation, task, action, result, scores, feedback])
+    # alur
+    start_btn.click(start_interview, [role, level, num_q], chatbot)
+    answer_box.submit(
+        chat_flow,
+        [answer_box, chatbot],
+        [chatbot, eval_table, eval_feedback, star_situation, star_task, star_action, star_result]
+    )
+    submit_btn.click(
+        chat_flow,
+        [answer_box, chatbot],
+        [chatbot, eval_table, eval_feedback, star_situation, star_task, star_action, star_result]
+    )
+
 
 if __name__ == "__main__":
     demo.launch(share=True)
