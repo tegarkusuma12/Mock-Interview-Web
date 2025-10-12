@@ -55,38 +55,38 @@ def evaluate(role, level, answer):
         }}
 
     prompt = f"""
-Kamu adalah interviewer untuk role {role}, level {level}.
-Evaluasi jawaban berikut: "{answer}"
+        Kamu adalah interviewer untuk role {role}, level {level}.
+        Evaluasi jawaban berikut: "{answer}"
 
-Gunakan framework STAR (Situation, Task, Action, Result).
-Berikan skor 1–10 untuk aspek:
-- Relevance
-- Clarity
-- Structure
-- Confidence
-- Conciseness
+        Gunakan framework STAR (Situation, Task, Action, Result).
+        Berikan skor 1–10 untuk aspek:
+        - Relevance
+        - Clarity
+        - Structure
+        - Confidence
+        - Conciseness
 
-Penting: Balas HANYA dengan JSON valid, tanpa teks tambahan.
-Jika kamu menambahkan teks di luar JSON, jawabanmu dianggap tidak valid.
+        Penting: Balas HANYA dengan JSON valid, tanpa teks tambahan.
+        Jika kamu menambahkan teks di luar JSON, jawabanmu dianggap tidak valid.
 
-Contoh format:
-{{
-  "STAR": {{
-    "Situation": "...",
-    "Task": "...",
-    "Action": "...",
-    "Result": "..."
-  }},
-  "scores": {{
-    "Relevance": 7,
-    "Clarity": 6,
-    "Structure": 5,
-    "Confidence": 7,
-    "Conciseness": 8
-  }},
-  "overall_feedback": "Ringkasan singkat"
-}}
-"""
+        Contoh format:
+        {{
+        "STAR": {{
+            "Situation": "...",
+            "Task": "...",
+            "Action": "...",
+            "Result": "..."
+        }},
+        "scores": {{
+            "Relevance": 7,
+            "Clarity": 6,
+            "Structure": 5,
+            "Confidence": 7,
+            "Conciseness": 8
+        }},
+        "overall_feedback": "Ringkasan singkat"
+        }}
+        """
 
     try:
         feedback_raw = call_api(prompt)
